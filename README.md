@@ -499,7 +499,7 @@ OpenSpace/
 │   │   ├── delegate-task/SKILL.md        # Teaches agent: execute, fix, upload
 │   │   └── skill-discovery/SKILL.md      # Teaches agent: search & discover skills
 │   ├── 🔧 prompts/                       # LLM prompt templates (grounding + skill engine)
-│   ├── 🔧 llm/                           # LiteLLM wrapper with retry & rate limiting
+│   ├── 🔧 llm/                           # Claude client wrapper with retry & rate limiting
 │   ├── 🔧 config/                        # Layered configuration system
 │   ├── 🔧 local_server/                  # GUI/Shell backend Flask server (server mode)
 │   ├── 🔧 recording/                     # Execution recording, screenshots & video capture

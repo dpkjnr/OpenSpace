@@ -693,9 +693,7 @@ class GroundingAgent(BaseAgent):
         """
         Enhance tool result with visual analysis for grounding agent workflows.
         """
-        import asyncio
         import base64
-        import litellm
         
         try:
             metadata = getattr(result, 'metadata', None)
@@ -747,21 +745,28 @@ class GroundingAgent(BaseAgent):
                     }
                 })
 
-            # Use dedicated visual analysis model if configured, otherwise use main LLM model
-            visual_model = self._visual_analysis_model or (self._llm_client.model if self._llm_client else "openrouter/anthropic/claude-sonnet-4.5")
-            response = await asyncio.wait_for(
-                litellm.acompletion(
-                    model=visual_model,
-                    messages=[{
-                        "role": "user",
-                        "content": content
-                    }],
-                    timeout=self._visual_analysis_timeout
-                ),
-                timeout=self._visual_analysis_timeout + 5
+            # Use dedicated visual analysis model if configured, otherwise use main LLM model.
+            visual_model = self._visual_analysis_model or (
+                self._llm_client.model if self._llm_client else "claude-sonnet-4-5"
             )
-            
-            analysis = response.choices[0].message.content.strip()
+            if self._llm_client is None:
+                return result
+
+            response = await self._llm_client.complete(
+                messages=[{
+                    "role": "user",
+                    "content": content
+                }],
+                tools=None,
+                execute_tools=False,
+                model=visual_model,
+                max_tokens=1024,
+                enable_thinking=False,
+            )
+
+            analysis = response.get("message", {}).get("content", "").strip()
+            if not analysis:
+                return result
             
             # Inject visual analysis into content
             original_content = result.content or "(no text output)"
@@ -779,9 +784,6 @@ class GroundingAgent(BaseAgent):
             logger.info(f"Enhanced {tool_name} result with visual analysis ({num_screenshots} screenshot(s))")
             return enhanced_result
             
-        except asyncio.TimeoutError:
-            logger.warning(f"Visual analysis timed out for {tool_name}, returning original result")
-            return result
         except Exception as e:
             logger.warning(f"Failed to analyze visual content for {tool_name}: {e}")
             return result

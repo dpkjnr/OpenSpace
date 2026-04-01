@@ -66,7 +66,7 @@ def match_provider(
 
     Returns:
         ``{"api_key": ..., "api_base": ..., "extra_headers": ...}``
-        (litellm-compatible), or None.
+        (OpenSpace LLM client kwargs), or None.
     """
     def _extract(prov_dict: Dict[str, Any], default_base: str = "") -> Optional[Dict[str, Any]]:
         api_key = prov_dict.get("apiKey") or prov_dict.get("api_key") or ""
@@ -129,7 +129,7 @@ def match_provider(
 def try_read_nanobot_config(model: str) -> Optional[Dict[str, Any]]:
     """Read LLM credentials from ``~/.nanobot/config.json``.
 
-    Returns litellm kwargs dict (``api_key``, ``api_base``, ``extra_headers``),
+    Returns LLM client kwargs dict (``api_key``, ``api_base``, ``extra_headers``),
     or None.  May include a ``"_model"`` key with the nanobot default model.
     """
     data = _load_nanobot_config()
