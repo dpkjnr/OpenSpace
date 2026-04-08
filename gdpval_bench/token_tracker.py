@@ -1,5 +1,5 @@
 """
-Token Tracker — intercepts ALL litellm calls via CustomLogger to track token usage.
+Token Tracker — records ALL OpenSpace LLM calls via a lightweight hook.
 
 Captures every LLM call made by OpenSpace internals:
   - Agent main loop (grounding_agent)        → source="agent"
@@ -49,9 +49,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-import litellm
-from litellm.integrations.custom_logger import CustomLogger
-
 # ── ContextVar for concurrent per-task routing ──
 _current_task_id: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
     "gdpval_current_task_id", default=None
@@ -65,6 +62,7 @@ CALL_SOURCE: contextvars.ContextVar[str] = contextvars.ContextVar(
 )
 
 AGENT_SOURCE = "agent"
+_TOKEN_TRACKERS: "set[TokenTracker]" = set()
 
 
 def set_call_source(source: str) -> contextvars.Token:
@@ -160,31 +158,15 @@ def _accumulate(stats: TokenStats, prompt_tok: int, completion_tok: int,
         stats.call_details.append(detail)
 
 
-class _TokenLoggerCallback(CustomLogger):
-    """litellm CustomLogger that routes token usage to the TokenTracker."""
-
-    def __init__(self, tracker: "TokenTracker"):
-        super().__init__()
-        self._tracker = tracker
-
-    def log_success_event(self, kwargs: dict, response_obj: Any,
-                          start_time: Any, end_time: Any) -> None:
-        self._tracker._on_success(kwargs, response_obj, start_time, end_time)
-
-    async def async_log_success_event(self, kwargs: dict, response_obj: Any,
-                                      start_time: Any, end_time: Any) -> None:
-        self._tracker._on_success(kwargs, response_obj, start_time, end_time)
-
-
 class TokenTracker:
-    """Global token tracker using litellm CustomLogger callback.
+    """Global token tracker for OpenSpace LLM usage events.
 
     Thread-safe. Supports two modes:
       - **Serial**: start() → execute one task → stop()
       - **Concurrent**: install() → begin_task()/end_task() per task → uninstall()
 
     In concurrent mode, a ``contextvars.ContextVar`` is used to route each
-    litellm callback to the correct per-task stats bucket.  This works because
+    usage event to the correct per-task stats bucket. This works because
     asyncio executes callbacks in the context of the coroutine that triggered
     the LLM call.
     """
@@ -197,36 +179,22 @@ class TokenTracker:
         self._start_time: Optional[float] = None
         self._record_details = record_details
         self._active = False
-        self._installed = False
-        self._callback = _TokenLoggerCallback(self)
 
-    # ─── Callback management ───────────────────────────────────────
+    def _register(self) -> None:
+        _TOKEN_TRACKERS.add(self)
 
-    def _install_callback(self) -> None:
-        if not self._installed:
-            # Use litellm.callbacks (CustomLogger instances)
-            if not hasattr(litellm, 'callbacks') or litellm.callbacks is None:
-                litellm.callbacks = []
-            litellm.callbacks.append(self._callback)
-            self._installed = True
-
-    def _uninstall_callback(self) -> None:
-        if self._installed:
-            try:
-                litellm.callbacks.remove(self._callback)
-            except (ValueError, AttributeError):
-                pass
-            self._installed = False
+    def _unregister(self) -> None:
+        _TOKEN_TRACKERS.discard(self)
 
     # ─── Serial mode (backward compat) ─────────────────────────────
 
     def start(self) -> None:
-        """Start tracking (serial). Resets counters and installs callback."""
+        """Start tracking (serial). Resets counters and enables event handling."""
         with self._lock:
             self._serial_stats.reset()
             self._start_time = time.monotonic()
             self._active = True
-        self._install_callback()
+        self._register()
 
     def stop(self) -> TokenStats:
         """Stop tracking (serial) and return final stats."""
@@ -235,7 +203,7 @@ class TokenTracker:
             if self._start_time is not None:
                 self._serial_stats.wall_time_sec = time.monotonic() - self._start_time
             snapshot = self._copy_stats(self._serial_stats)
-        self._uninstall_callback()
+        self._unregister()
         return snapshot
 
     def snapshot(self) -> TokenStats:
@@ -249,14 +217,14 @@ class TokenTracker:
     # ─── Concurrent mode ───────────────────────────────────────────
 
     def install(self) -> None:
-        """Install persistent callback for concurrent tracking."""
+        """Enable persistent event handling for concurrent tracking."""
         self._active = True
-        self._install_callback()
+        self._register()
 
     def uninstall(self) -> None:
-        """Remove persistent callback after all concurrent tasks finish."""
+        """Disable event handling after all concurrent tasks finish."""
         self._active = False
-        self._uninstall_callback()
+        self._unregister()
 
     def begin_task(self, task_id: str) -> contextvars.Token:
         """Start per-task tracking. Returns a ContextVar token for reset.
@@ -296,42 +264,20 @@ class TokenTracker:
             call_details=list(src.call_details),
         )
 
-    def _on_success(self, kwargs: dict, completion_response: Any,
-                    start_time: Any, end_time: Any) -> None:
-        """Called by _TokenLoggerCallback after every successful LLM call."""
+    def _record_event(
+        self,
+        *,
+        model: str,
+        prompt_tok: int,
+        completion_tok: int,
+        total_tok: int,
+        cost: float = 0.0,
+        timestamp: Optional[float] = None,
+    ) -> None:
+        """Record a single successful LLM usage event."""
         if not self._active:
             return
-
-        # ── Parse usage ──
-        usage = getattr(completion_response, "usage", None)
-        prompt_tok = completion_tok = total_tok = 0
-        if usage:
-            prompt_tok = getattr(usage, "prompt_tokens", 0) or 0
-            completion_tok = getattr(usage, "completion_tokens", 0) or 0
-            total_tok = getattr(usage, "total_tokens", 0) or 0
-            if total_tok == 0:
-                total_tok = prompt_tok + completion_tok
-
-        cost = 0.0
-        try:
-            cost = litellm.completion_cost(completion_response=completion_response) or 0.0
-        except Exception:
-            pass
-
-        model = kwargs.get("model", "unknown")
         source = CALL_SOURCE.get("agent")
-
-        # Capture wall-clock timestamp for retroactive analysis
-        ts: Optional[float] = None
-        if end_time is not None:
-            try:
-                if hasattr(end_time, 'timestamp'):
-                    ts = end_time.timestamp()
-                else:
-                    ts = float(end_time)
-            except (TypeError, ValueError):
-                pass
-
         detail: Optional[Dict] = None
         if self._record_details:
             detail = {
@@ -342,8 +288,8 @@ class TokenTracker:
                 "total_tokens": total_tok,
                 "cost_usd": round(cost, 6),
             }
-            if ts is not None:
-                detail["timestamp"] = round(ts, 3)
+            if timestamp is not None:
+                detail["timestamp"] = round(timestamp, 3)
 
         # ── Route to correct bucket ──
         with self._lock:
@@ -356,3 +302,24 @@ class TokenTracker:
                 _accumulate(self._serial_stats,
                             prompt_tok, completion_tok, total_tok, cost, detail,
                             source)
+
+
+def record_llm_event(
+    *,
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    total_tokens: int,
+    cost: float = 0.0,
+    timestamp: Optional[float] = None,
+) -> None:
+    """Record one LLM usage event across active TokenTracker instances."""
+    for tracker in list(_TOKEN_TRACKERS):
+        tracker._record_event(
+            model=model,
+            prompt_tok=prompt_tokens,
+            completion_tok=completion_tokens,
+            total_tok=total_tokens,
+            cost=cost,
+            timestamp=timestamp,
+        )

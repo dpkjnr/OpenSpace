@@ -630,8 +630,8 @@ async def _run_phase_concurrent(
     Architecture:
       - N OpenSpace instances created up front (worker pool via asyncio.Queue)
       - Each asyncio.Task grabs a worker, executes, returns it to the pool
-      - Token tracking uses ContextVar so litellm callbacks route to the
-        correct per-task bucket automatically.
+      - Token tracking uses ContextVar so OpenSpace LLM usage events route to
+        the correct per-task bucket automatically.
     """
     from openspace.tool_layer import OpenSpace
 
@@ -1380,13 +1380,13 @@ def _check_environment(cfg: Dict) -> bool:
     else:
         print(f"  ⚠️  Model: {model} — make sure the corresponding API key is set")
 
-    # 2. Check litellm
+    # 2. Check anthropic SDK
     try:
-        import litellm
-        ver = getattr(litellm, "__version__", getattr(litellm, "version", "unknown"))
-        print(f"  ✅ litellm ({ver})")
+        import anthropic
+        ver = getattr(anthropic, "__version__", "unknown")
+        print(f"  ✅ anthropic ({ver})")
     except ImportError:
-        print("  ❌ litellm not installed — pip install litellm")
+        print("  ❌ anthropic not installed — pip install anthropic")
         ok = False
 
     # 3. Check openspace

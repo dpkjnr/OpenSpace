@@ -499,7 +499,7 @@ OpenSpace/
 │   │   ├── delegate-task/SKILL.md        # 教 Agent：执行、修复、上传
 │   │   └── skill-discovery/SKILL.md      # 教 Agent：搜索与发现 Skill
 │   ├── 🔧 prompts/                       # LLM Prompt 模板（grounding + Skill 引擎）
-│   ├── 🔧 llm/                           # LiteLLM 封装，含重试与限流
+│   ├── 🔧 llm/                           # Claude 客户端封装，含重试与限流
 │   ├── 🔧 config/                        # 分层配置系统
 │   ├── 🔧 local_server/                  # GUI/Shell 后端 Flask 服务器（服务器模式）
 │   ├── 🔧 recording/                     # 执行录制、截图与视频捕获

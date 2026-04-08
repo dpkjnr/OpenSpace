@@ -16,7 +16,7 @@ Set via `.env`, MCP config `env` block, or system environment. OpenSpace reads t
 | `OPENSPACE_HOST_SKILL_DIRS` | Path A only | Your agent's skill directories (comma-separated). Auto-registered on startup. |
 | `OPENSPACE_WORKSPACE` | Recommended | OpenSpace project root. Used for recording logs and workspace resolution. |
 | `OPENSPACE_API_KEY` | No | Cloud API key (`sk-xxx`). Register at https://open-space.cloud. |
-| `OPENSPACE_MODEL` | No | LLM model override (default: auto-detected or `openrouter/anthropic/claude-sonnet-4.5`). |
+| `OPENSPACE_MODEL` | No | LLM model override (default: auto-detected or `claude-sonnet-4-5`). |
 | `OPENSPACE_MAX_ITERATIONS` | No | Max agent iterations per task (default: `20`). |
 | `OPENSPACE_BACKEND_SCOPE` | No | Enabled backends, comma-separated (default: all — `shell,gui,mcp,web,system`). |
 
@@ -27,7 +27,7 @@ Set via `.env`, MCP config `env` block, or system environment. OpenSpace reads t
 | `OPENSPACE_LLM_API_KEY` | LLM API key (auto-detected from host agent in Path A) |
 | `OPENSPACE_LLM_API_BASE` | LLM API base URL |
 | `OPENSPACE_LLM_EXTRA_HEADERS` | Extra HTTP headers for LLM requests (JSON string) |
-| `OPENSPACE_LLM_CONFIG` | Arbitrary litellm kwargs (JSON string) |
+| `OPENSPACE_LLM_CONFIG` | Arbitrary direct-client options (JSON string) |
 | `OPENSPACE_API_BASE` | Cloud API base URL (default `https://open-space.cloud/api/v1`) |
 | `OPENSPACE_CONFIG_PATH` | Custom grounding config JSON (deep-merged with defaults) |
 | `OPENSPACE_SHELL_CONDA_ENV` | Conda environment for shell backend |

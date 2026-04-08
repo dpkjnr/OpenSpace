@@ -1,6 +1,6 @@
 """LLM credential and grounding config resolution.
 
-Resolves the model name and litellm kwargs for OpenSpace's LLM client,
+Resolves the model name and direct-client kwargs for OpenSpace's LLM client,
 and assembles grounding config from env-var overrides.
 """
 
@@ -16,23 +16,23 @@ logger = logging.getLogger("openspace.host_detection")
 
 
 def build_llm_kwargs(model: str) -> tuple[str, Dict[str, Any]]:
-    """Build litellm kwargs and resolve model for OpenSpace's LLM client.
+    """Build client kwargs and resolve model for OpenSpace's LLM client.
 
     Resolution order (highest → lowest priority):
 
     Tier 1 — Explicit ``OPENSPACE_LLM_*`` env vars::
 
-        OPENSPACE_LLM_API_KEY         → litellm ``api_key``
-        OPENSPACE_LLM_API_BASE        → litellm ``api_base``
-        OPENSPACE_LLM_EXTRA_HEADERS   → litellm ``extra_headers`` (JSON string)
-        OPENSPACE_LLM_CONFIG          → arbitrary litellm kwargs (JSON string)
+        OPENSPACE_LLM_API_KEY         → client ``api_key``
+        OPENSPACE_LLM_API_BASE        → client ``api_base``
+        OPENSPACE_LLM_EXTRA_HEADERS   → client ``extra_headers`` (JSON string)
+        OPENSPACE_LLM_CONFIG          → arbitrary client kwargs (JSON string)
 
     Tier 2 — Auto-detect from host agent config file::
 
         ~/.nanobot/config.json      → providers.{matched}.apiKey / apiBase
 
     Tier 3 — Provider-native env vars inherited from the parent process
-    (e.g. ``OPENROUTER_API_KEY``).  Read by litellm automatically.
+    (e.g. ``ANTHROPIC_API_KEY`` / ``OPENROUTER_API_KEY``).
 
     Returns:
         ``(resolved_model, llm_kwargs_dict)``
@@ -52,8 +52,7 @@ def build_llm_kwargs(model: str) -> tuple[str, Dict[str, Any]]:
             resolved_model = host_model
         # If the host config forces a gateway provider (e.g. openrouter)
         # and the model name doesn't already carry that prefix, prepend
-        # it so that litellm uses the correct request format (OpenAI-
-        # compatible for gateways vs native for direct providers).
+        # it so the resolved model retains the gateway routing hint.
         # Skip when the user explicitly provided a model (via OPENSPACE_MODEL
         # or --model) AND explicit OPENSPACE_LLM_* overrides — the user knows
         # exactly which endpoint they want to hit.
@@ -106,11 +105,20 @@ def build_llm_kwargs(model: str) -> tuple[str, Dict[str, Any]]:
         except json.JSONDecodeError:
             logger.warning("Invalid JSON in OPENSPACE_LLM_CONFIG: %r", llm_config_raw)
 
+    if not kwargs.get("api_key"):
+        inherited_key = (
+            os.environ.get("ANTHROPIC_API_KEY")
+            or os.environ.get("OPENROUTER_API_KEY")
+        )
+        if inherited_key:
+            kwargs["api_key"] = inherited_key
+            source = "provider env"
+
     # Default model fallback
     if not resolved_model:
-        resolved_model = "openrouter/anthropic/claude-sonnet-4.5"
+        resolved_model = "claude-sonnet-4-5"
 
-    # Provider-specific adjustments for litellm routing
+    # Provider-specific adjustments for gateway-compatible endpoints.
     if resolved_model and "minimax" in resolved_model.lower():
         final_key = kwargs.get("api_key")
         final_base = kwargs.get("api_base", "")
@@ -120,10 +128,9 @@ def build_llm_kwargs(model: str) -> tuple[str, Dict[str, Any]]:
         if final_base:
             os.environ.setdefault("MINIMAX_API_BASE", final_base)
 
-        # api.minimaxi.com (domestic) is OpenAI-compatible but does not fully
-        # support litellm's minimax-specific request transformations (e.g. tool
-        # calling format).  Switch to the generic openai/ prefix so litellm
-        # sends standard OpenAI-format requests that minimaxi.com accepts.
+        # api.minimaxi.com (domestic) is OpenAI-compatible. Preserve the
+        # historical compatibility rewrite for callers that still rely on
+        # provider-prefixed model names in host configs.
         if (
             resolved_model.lower().startswith("minimax/")
             and "minimaxi.com" in final_base
